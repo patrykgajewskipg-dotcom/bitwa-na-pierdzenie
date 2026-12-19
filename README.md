@@ -1,6 +1,14 @@
 # Bitwa na Pierdzenie
 
-Komediowa bijatyka 3D dla 1–2 graczy na padach Xbox. Zawodnicy ładują bąki spustem RT i odrzucają przeciwnika falą gazu w restauracji „Pod Złotym Bąkiem”. Przytrzymasz za długo – wybuchniesz sam.
+Komediowa bijatyka 3D dla 1–2 graczy na padach Xbox. Zawodnicy ładują bąki spustem RT i odrzucają przeciwnika falą gazu. Przytrzymasz za długo – wybuchniesz sam.
+
+## Areny
+
+- **Restauracja „Pod Złotym Bąkiem”** – stoliki, krzesła, zastawa, bar z butelkami.
+- **Szalet Miejski nr 2** – kabiny z wahadłowymi drzwiami, pisuary, piramida papieru toaletowego, migająca świetlówka.
+- **Supermarket „Super Sam”** – regały z fasolą i grochem, piramida puszek, wózki, arbuzy.
+
+Arenę wybierasz na ekranie wyboru postaci (góra / dół na padzie gracza 1).
 
 ## Jak zagrać na Xbox Series S
 
@@ -33,7 +41,8 @@ Bez drugiego pada gracza 2 prowadzi komputer.
 
 ## Zasoby zewnętrzne
 
-- Postacie i animacje: modele Mixamo z przykładów three.js (Soldier, Michelle).
+- Postacie: modele Mixamo z przykładów three.js (Soldier, Michelle).
+- Animacje: chód/bieg/stanie z przykładów three.js oraz KayKit Adventurers (Kay Lousberg, CC0) – skoki, trafienia, wstawanie, unik, cieszenie się – przenoszone na szkielet Mixamo w `scripts/retarget.gd`.
 - Meble i rośliny: Khronos glTF Sample Assets.
 - Tekstury drewna: przykłady three.js.
 - Czcionki: Luckiest Guy, Nunito (SIL Open Font License, przez Fontsource).
