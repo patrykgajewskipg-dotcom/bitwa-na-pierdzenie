@@ -94,6 +94,15 @@ var _fps_acc := 0.0
 var _fps_n := 0
 var quality := 2
 
+# staged shader warm-up (Xbox Edge kills the GPU if one frame compiles too many shaders)
+var _seen_keys := {}
+var _mat_keys := {}
+var _reveal_pending: Array = []
+var _reveal_running := false
+var _fx_warmed := false
+var loading_layer: CanvasLayer
+var loading_label: Label
+
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_setup_audio()
@@ -107,9 +116,13 @@ func _ready() -> void:
 	cam.far = 80
 	world.add_child(cam)
 	cam.current = true
+	print("[BnP] start")
+	_build_loading()
 	_build_arena()
+	print("[BnP] arena zbudowana")
 	_build_ui()
 	_spawn_fighters()
+	print("[BnP] postacie gotowe")
 	Input.joy_connection_changed.connect(func(_d, _c): _assign_devices())
 	_assign_devices()
 	_goto(Mode.TITLE)
@@ -519,6 +532,7 @@ func _build_arena() -> void:
 	fx.font = font_title
 	fx.set_quality(1.0 if quality >= 2 else 0.6)
 	_apply_quality()
+	_stage_reveal(arena)
 
 func arena_limits() -> Vector4:
 	# min x, max x, min z, max z – the camera side (+z) is kept free so the view never goes top-down
@@ -548,6 +562,8 @@ func _spawn_fighters() -> void:
 	fighters[0].opponent = fighters[1]
 	fighters[1].opponent = fighters[0]
 	_place_for_select()
+	for f in fighters:
+		_stage_reveal(f)
 
 func _place_for_select() -> void:
 	fighters[0].reset_for_round(Vector3(-0.75, 0.05, 2.2), 0.25)
@@ -570,6 +586,7 @@ func _replace_fighter(i: int) -> void:
 	fighters[i] = f
 	f.reset_for_round(pos, y)
 	f.freeze(true)
+	_stage_reveal(f)
 	fighters[0].opponent = fighters[1]
 	fighters[1].opponent = fighters[0]
 	f.state = f.St.TAUNT
@@ -1012,6 +1029,8 @@ func _read(i: int) -> Dictionary:
 	return out
 
 func _process(delta: float) -> void:
+	if loading_layer and loading_layer.visible:
+		return
 	var real_dt := delta / maxf(Engine.time_scale, 0.01)
 	_impact_cd = maxf(_impact_cd - real_dt, 0.0)
 	var b0 := _read(0)
@@ -1257,3 +1276,142 @@ class ChargeMeter extends Control:
 			var p := Vector2((w - ts.x) / 2, 30)
 			draw_string_outline(font, p, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 10, Color(0.05, 0.02, 0.01))
 			draw_string(font, p, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tc)
+
+# =================================================================== shader warm-up
+func _build_loading() -> void:
+	loading_layer = CanvasLayer.new()
+	loading_layer.layer = 100
+	loading_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(loading_layer)
+	var bg := ColorRect.new()
+	bg.color = Color(0.05, 0.03, 0.02)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	loading_layer.add_child(bg)
+	loading_label = Label.new()
+	loading_label.text = "Przygotowanie grafiki…"
+	loading_label.add_theme_font_size_override("font_size", 56)
+	loading_label.add_theme_color_override("font_color", Color(1, 0.85, 0.3))
+	loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	loading_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	loading_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	loading_layer.add_child(loading_label)
+	loading_layer.visible = false
+
+func _mat_key(m: Material) -> String:
+	if m == null:
+		return "-"
+	var id := m.get_instance_id()
+	if _mat_keys.has(id):
+		return _mat_keys[id]
+	var k := m.get_class()
+	if m is ShaderMaterial:
+		var sh := (m as ShaderMaterial).shader
+		k += str(sh.get_instance_id() if sh else 0)
+	else:
+		for p in m.get_property_list():
+			var t: int = p.type
+			if t == TYPE_BOOL or t == TYPE_INT:
+				k += str(m.get(p.name))
+			elif t == TYPE_OBJECT and String(p.hint_string).contains("Texture"):
+				k += "T" if m.get(p.name) != null else "_"
+	if m.next_pass:
+		k += ">" + _mat_key(m.next_pass)
+	_mat_keys[id] = k
+	return k
+
+func _geo_key(g: GeometryInstance3D) -> String:
+	var k := g.get_class()
+	if g.material_override:
+		k += "|" + _mat_key(g.material_override)
+	elif g is MeshInstance3D and (g as MeshInstance3D).mesh:
+		var mi := g as MeshInstance3D
+		for i in mi.mesh.get_surface_count():
+			k += "|" + _mat_key(mi.get_active_material(i))
+		if mi.skin != null or mi.get_parent() is Skeleton3D:
+			k += "|skin"
+	elif g is CPUParticles3D and (g as CPUParticles3D).mesh:
+		var pm := (g as CPUParticles3D).mesh
+		for i in pm.get_surface_count():
+			k += "|" + _mat_key(pm.surface_get_material(i))
+	return k
+
+func _collect_geo(n: Node, out: Array) -> void:
+	if n is GeometryInstance3D:
+		out.append(n)
+	for c in n.get_children():
+		_collect_geo(c, out)
+
+func _stage_reveal(root: Node) -> void:
+	if root == null:
+		return
+	var geos: Array = []
+	_collect_geo(root, geos)
+	for g in geos:
+		if not (g as GeometryInstance3D).visible:
+			continue
+		var k := _geo_key(g)
+		if _seen_keys.has(k):
+			continue
+		g.visible = false
+		_reveal_pending.append([g, k])
+	if not _reveal_pending.is_empty() and not _reveal_running:
+		_run_reveal()
+
+func _run_reveal() -> void:
+	_reveal_running = true
+	loading_layer.visible = true
+	var done := 0
+	await get_tree().process_frame
+	while not _reveal_pending.is_empty():
+		var key: String = _reveal_pending[0][1]
+		var rest: Array = []
+		var n := 0
+		for e in _reveal_pending:
+			if e[1] == key or _seen_keys.has(e[1]):
+				if is_instance_valid(e[0]):
+					(e[0] as GeometryInstance3D).visible = true
+				n += 1
+			else:
+				rest.append(e)
+		_seen_keys[key] = true
+		_reveal_pending = rest
+		done += 1
+		loading_label.text = "Przygotowanie grafiki…  %d%%" % int(100.0 * done / (done + _count_new_keys()))
+		print("[BnP] shader %d: %s (%d obiektów)" % [done, key.substr(0, 60), n])
+		await get_tree().process_frame
+		await get_tree().process_frame
+	if not _fx_warmed:
+		_fx_warmed = true
+		await _warm_fx()
+	loading_layer.visible = false
+	_reveal_running = false
+	print("[BnP] grafika gotowa")
+	if not _reveal_pending.is_empty():
+		_run_reveal()
+
+func _count_new_keys() -> int:
+	var ks := {}
+	for e in _reveal_pending:
+		ks[e[1]] = true
+	return ks.size()
+
+func _warm_fx() -> void:
+	if fx == null or cam == null:
+		return
+	print("[BnP] efekty")
+	var p := cam.global_position - cam.global_transform.basis.z * 4.0
+	var steps := [
+		func(): fx.dust(p, 1.0),
+		func(): fx.fart_blast(p, -cam.global_transform.basis.z, 0.5, Color(0.6, 0.8, 0.3)),
+		func(): fx.shockwave(p, 2.0, 0.06),
+		func(): fx.text_pop(p, "!", Color.WHITE),
+		func(): fx.explosion(p, Color(0.6, 0.8, 0.3)),
+	]
+	for st in steps:
+		st.call()
+		for i in 4:
+			await get_tree().process_frame
+	await get_tree().create_timer(1.6).timeout
+	for c in fx.get_children():
+		if c is Node3D:
+			(c as Node3D).visible = false
