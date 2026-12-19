@@ -93,6 +93,9 @@ var meters: Array = []
 var _fps_acc := 0.0
 var _fps_n := 0
 var quality := 2
+# poziom grafiki: 0 = wysoka, 1 = bezpieczna (domyślna w przeglądarce / Xbox), 2 = minimalna
+# wybór przez adres strony ?gfx=0/1/2 (strona sama przełącza na 2 po „WebGL context lost”)
+var gfx := 1
 
 # staged shader warm-up (Xbox Edge kills the GPU if one frame compiles too many shaders)
 var _seen_keys := {}
@@ -116,7 +119,10 @@ func _ready() -> void:
 	cam.far = 80
 	world.add_child(cam)
 	cam.current = true
-	print("[BnP] start")
+	gfx = _read_gfx()
+	if gfx >= 1:
+		quality = 1
+	print("[BnP] start, grafika %d" % gfx)
 	_build_loading()
 	_build_arena()
 	print("[BnP] arena zbudowana")
@@ -531,6 +537,7 @@ func _build_arena() -> void:
 	world.add_child(fx)
 	fx.font = font_title
 	fx.set_quality(1.0 if quality >= 2 else 0.6)
+	_apply_gfx(arena)
 	_apply_quality()
 	_stage_reveal(arena)
 
@@ -1172,14 +1179,60 @@ func _update_hud() -> void:
 		m.flash = maxf(m.flash - get_process_delta_time(), 0.0)
 
 # =================================================================== quality
+func _read_gfx() -> int:
+	if not OS.has_feature("web"):
+		return 0
+	var v = JavaScriptBridge.eval("(function(){try{var q=new URLSearchParams(location.search).get('gfx');if(q!==null)return parseInt(q)||0;var s=sessionStorage.getItem('bnp_gfx');return s?parseInt(s):1}catch(e){return 1}})()")
+	if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT:
+		return clampi(int(v), 0, 2)
+	return 1
+
+# lżejsze światło i cienie dla Xboxa: bez miękkich cieni, bez cieni lamp, bez mapy odbić nieba
+func _apply_gfx(root: Node) -> void:
+	if gfx <= 0 or root == null:
+		return
+	var omni_left := 3
+	for n in root.find_children("*", "Light3D", true, false):
+		var l := n as Light3D
+		if l is DirectionalLight3D:
+			var d := l as DirectionalLight3D
+			d.shadow_enabled = gfx < 2
+			d.shadow_blur = 0.0
+			d.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		else:
+			l.shadow_enabled = false
+			if gfx >= 2 and l is OmniLight3D:
+				omni_left -= 1
+				if omni_left < 0:
+					l.visible = false
+	for n in root.find_children("*", "WorldEnvironment", true, false):
+		var env: Environment = (n as WorldEnvironment).environment
+		if env == null:
+			continue
+		var amb := Color(0.5, 0.42, 0.36)
+		if env.sky and env.sky.sky_material is ProceduralSkyMaterial:
+			var ps := env.sky.sky_material as ProceduralSkyMaterial
+			amb = ps.sky_horizon_color.lerp(ps.sky_top_color, 0.4)
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		env.ambient_light_color = amb
+		env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+		if env.sky:
+			env.sky.radiance_size = Sky.RADIANCE_SIZE_32
+		env.glow_enabled = false
+		if gfx >= 2:
+			env.fog_enabled = false
+			env.adjustment_enabled = false
+
 func _apply_quality() -> void:
 	if arena == null:
 		return
 	for l in arena.lights:
 		if l is OmniLight3D:
-			l.shadow_enabled = quality >= 2 and l.light_energy > 2.0
+			l.shadow_enabled = quality >= 2 and l.light_energy > 2.0 and gfx == 0
 	get_viewport().msaa_3d = Viewport.MSAA_2X if quality >= 2 else Viewport.MSAA_DISABLED
-	get_viewport().scaling_3d_scale = 1.0 if quality >= 1 else 0.8
+	get_viewport().scaling_3d_scale = (1.0 if quality >= 1 else 0.8) * (0.75 if gfx >= 2 else 1.0)
+	if gfx >= 1:
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 
 func _perf(dt: float) -> void:
 	if mode != Mode.FIGHT or get_tree().paused:
