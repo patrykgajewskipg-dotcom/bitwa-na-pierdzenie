@@ -158,50 +158,25 @@ func fart_blast(origin: Vector3, dir: Vector3, power: float, tint: Color) -> voi
 	_one_shot(linger, 3.5)
 
 func shockwave(pos: Vector3, size: float, strength: float, tint := Color(1, 0.95, 0.7)) -> void:
-	if debug_only != "" and debug_only != "ring":
-		return
-	# expanding air ring (additive sprite)
-	var mi := MeshInstance3D.new()
-	var q := QuadMesh.new()
-	q.size = Vector2(1, 1)
-	var rm2 := StandardMaterial3D.new()
-	rm2.albedo_texture = ring_tex
-	rm2.albedo_color = Color(tint, clampf(strength * 8.0, 0.3, 0.9))
-	rm2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	rm2.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	rm2.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	rm2.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	q.material = rm2
-	mi.mesh = q
-	mi.position = pos
-	mi.scale = Vector3.ONE * 0.3
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
-	var tw := create_tween().set_parallel(true)
-	tw.tween_property(mi, "scale", Vector3.ONE * size, 0.4).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-	tw.tween_property(rm2, "albedo_color:a", 0.0, 0.4)
-	tw.chain().tween_callback(mi.queue_free)
-	# flat ground ring
-	if pos.y < 2.0:
-		var ring := MeshInstance3D.new()
-		var pm := PlaneMesh.new()
-		pm.size = Vector2(1, 1)
-		var rm := StandardMaterial3D.new()
-		rm.albedo_texture = ring_tex
-		rm.albedo_color = Color(tint, 0.55)
-		rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		rm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		pm.material = rm
-		ring.mesh = pm
-		ring.position = Vector3(pos.x, 0.03, pos.z)
-		ring.scale = Vector3.ONE * 0.3
-		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(ring)
-		var tr := create_tween().set_parallel(true)
-		tr.tween_property(ring, "scale", Vector3.ONE * size * 1.3, 0.5).set_ease(Tween.EASE_OUT)
-		tr.tween_property(rm, "albedo_color:a", 0.0, 0.5)
-		tr.chain().tween_callback(ring.queue_free)
+	# fast radial burst of compressed air (additive), flattened towards the floor plane
+	var w := CPUParticles3D.new()
+	w.amount = int(clampf(10 + size * 4.0, 12, 48) * _quality)
+	w.lifetime = 0.35
+	w.mesh = _quad(0.25 + size * 0.06, _mat(dot_tex, Color(1, 1, 1, 1), true))
+	w.direction = Vector3.UP
+	w.spread = 180
+	w.flatness = 0.85
+	w.initial_velocity_min = size * 2.2
+	w.initial_velocity_max = size * 3.0
+	w.damping_min = size * 4.0
+	w.damping_max = size * 6.0
+	w.gravity = Vector3.ZERO
+	w.scale_amount_curve = _curve([Vector2(0, 0.6), Vector2(1, 2.0)])
+	var a0 := clampf(strength * 6.0, 0.25, 0.8)
+	w.color_ramp = _grad([Color(tint, a0), Color(tint, 0.0)], [0.0, 1.0])
+	w.position = pos
+	w.set_meta("dbg", "ring")
+	_one_shot(w, 0.35)
 
 func dust(pos: Vector3, power: float, dir := Vector3.ZERO) -> void:
 	var p := clampf(power, 0.1, 1.5)

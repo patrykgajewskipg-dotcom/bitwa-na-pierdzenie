@@ -33,6 +33,13 @@ const CHARACTERS := [
 	},
 ]
 
+const ARENAS := [
+	{"id": "restaurant", "name": "RESTAURACJA „POD ZŁOTYM BĄKIEM”"},
+	{"id": "toilet", "name": "SZALET MIEJSKI NR 2"},
+	{"id": "market", "name": "SUPERMARKET „SUPER SAM”"},
+]
+var arena_idx := 0
+
 enum Mode { TITLE, CONTROLS, SELECT, FIGHT, RESULT }
 var mode := Mode.TITLE
 
@@ -359,6 +366,19 @@ func _build_ui() -> void:
 		v.add_child(hh)
 		card.add_child(v)
 		sel.add_child(card)
+	var arena_box := _panel(Color(0.07, 0.035, 0.03, 0.85), Color(0.95, 0.72, 0.3))
+	arena_box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	arena_box.position = Vector2(-430, -150)
+	arena_box.size = Vector2(860, 110)
+	arena_box.custom_minimum_size = Vector2(860, 110)
+	var av := VBoxContainer.new()
+	av.add_child(_label("ARENA  (góra / dół)", 26, font_ui_bold, Color(1, 1, 1, 0.75), 6))
+	var al := _label("", 44, font_title, Color(1, 0.86, 0.35), 12)
+	al.name = "ArenaName"
+	av.add_child(al)
+	arena_box.add_child(av)
+	sel.add_child(arena_box)
+	hud["arena_name"] = al
 	screens["select"] = sel
 	ui.add_child(sel)
 	# ---------------- hud
@@ -489,6 +509,7 @@ func _build_arena() -> void:
 	if fx:
 		fx.queue_free()
 	arena = ArenaScript.new()
+	arena.kind = ARENAS[arena_idx].id
 	arena.name = "Arena"
 	world.add_child(arena)
 	arena.prop_impact.connect(_on_prop_impact)
@@ -499,8 +520,11 @@ func _build_arena() -> void:
 	fx.set_quality(1.0 if quality >= 2 else 0.6)
 	_apply_quality()
 
-func arena_limits() -> Vector2:
-	return Vector2(10.4, 7.4)
+func arena_limits() -> Vector4:
+	# min x, max x, min z, max z – the camera side (+z) is kept free so the view never goes top-down
+	if arena and arena.kind == "market":
+		return Vector4(-9.2, 9.2, -6.4, 4.2)
+	return Vector4(-10.2, 10.2, -7.2, 4.2)
 
 func cam_yaw_basis() -> Basis:
 	var f := -cam.global_transform.basis.z
@@ -526,8 +550,8 @@ func _spawn_fighters() -> void:
 	_place_for_select()
 
 func _place_for_select() -> void:
-	fighters[0].reset_for_round(Vector3(-1.4, 0.05, 2.2), 0.0)
-	fighters[1].reset_for_round(Vector3(1.4, 0.05, 2.2), 0.0)
+	fighters[0].reset_for_round(Vector3(-0.75, 0.05, 2.2), 0.25)
+	fighters[1].reset_for_round(Vector3(0.75, 0.05, 2.2), -0.25)
 	for f in fighters:
 		f.freeze(true)
 
@@ -814,9 +838,7 @@ func _end_round(winner: int, msg: String) -> void:
 	(hud["sub"] as Label).text = "Rundę wygrywa: " + fighters[winner].def.name
 	(hud["pips%d" % winner] as Label).text = "Wygrane rundy: %d / 2" % wins[winner]
 	var w = fighters[winner]
-	if w.can_act():
-		w.state = w.St.TAUNT
-		w.state_t = -2.0
+	get_tree().create_timer(0.6).timeout.connect(func(): if is_instance_valid(w): w.celebrate())
 	get_tree().create_timer(3.2).timeout.connect(func():
 		big.text = ""
 		(hud["sub"] as Label).text = ""
@@ -868,6 +890,7 @@ func _do_action(a: String) -> void:
 # =================================================================== select screen
 func _refresh_select() -> void:
 	var sel: Control = screens["select"]
+	(hud["arena_name"] as Label).text = "<  " + ARENAS[arena_idx].name + "  >"
 	for i in 2:
 		var card := sel.get_node("Card%d" % i)
 		var d: Dictionary = CHARACTERS[picks[i]]
@@ -892,6 +915,12 @@ func _refresh_select() -> void:
 func _select_input(i: int, b: Dictionary) -> void:
 	if i == 1 and p2_is_bot:
 		return
+	if i == 0 and b.nav_y != 0 and not ready_flags[0]:
+		arena_idx = (arena_idx + b.nav_y + ARENAS.size()) % ARENAS.size()
+		sfx("ui_move", -6)
+		_build_arena()
+		_place_for_select()
+		_refresh_select()
 	var nav: int = b.nav_x
 	if not ready_flags[i] and nav != 0:
 		picks[i] = (picks[i] + nav + CHARACTERS.size()) % CHARACTERS.size()
@@ -903,8 +932,7 @@ func _select_input(i: int, b: Dictionary) -> void:
 			ready_flags[i] = true
 			sfx("ui_ok", -4)
 			sfx(CHARACTERS[picks[i]].voice + "_hah", -4)
-			fighters[i].state = fighters[i].St.TAUNT
-			fighters[i].state_t = 0.0
+			fighters[i].celebrate()
 			_refresh_select()
 	if b.b_p:
 		if ready_flags[i]:
@@ -1069,6 +1097,7 @@ func _update_camera(dt: float) -> void:
 			yaw = sin(_title_t * 0.12) * 0.7
 			tgt = Vector3(0, 1.3, 1.6)
 			dist = 6.2
+			cam.fov = 50
 			pitch = deg_to_rad(10)
 		Mode.SELECT:
 			yaw = 0.0
@@ -1081,16 +1110,17 @@ func _update_camera(dt: float) -> void:
 			tgt = (a + b) * 0.5
 			tgt.y = clampf(tgt.y, 0.9, 3.0)
 			var sep := Vector2(a.x - b.x, a.z - b.z).length()
-			dist = clampf(5.5 + sep * 0.95, 7.0, 16.0)
+			dist = clampf(5.0 + sep * 0.55, 6.5, 10.0)
 			yaw = cam_yaw_off
-			pitch = deg_to_rad(24 + sep * 0.6)
+			pitch = deg_to_rad(clampf(20.0 + sep * 0.9, 20.0, 34.0))
+			cam.fov = lerpf(cam.fov, clampf(46.0 + sep * 1.6, 46.0, 70.0), clampf(dt * 2.0, 0, 1))
 	cam_target = cam_target.lerp(tgt, clampf(dt * 4.0, 0, 1))
 	cam_dist = lerpf(cam_dist, dist, clampf(dt * 2.5, 0, 1))
 	var off := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * cam_dist
 	var pos := cam_target + off
 	pos.x = clampf(pos.x, -10.6, 10.6)
-	pos.z = clampf(pos.z, -7.6, 7.6)
-	pos.y = clampf(pos.y, 0.6, 4.8)
+	pos.z = clampf(pos.z, -7.6, 7.7)
+	pos.y = clampf(pos.y, 0.6, 3.3 if arena and arena.kind == "toilet" else 4.6)
 	# keep the camera out of walls and columns
 	var ray := PhysicsRayQueryParameters3D.create(cam_target, pos, 1)
 	var hit := world.get_world_3d().direct_space_state.intersect_ray(ray)

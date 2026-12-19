@@ -7,8 +7,11 @@ const L_FIGHTERS := 4
 
 const RagdollScript := preload("res://scripts/ragdoll.gd")
 const PoseFxScript := preload("res://scripts/pose_fx.gd")
+const Retarget := preload("res://scripts/retarget.gd")
+const KK_CLIPS := {"Jump_Start": false, "Jump_Idle": true, "Jump_Land": false, "Hit_A": false, "Hit_B": false, "Lie_StandUp": false, "Cheer": true, "Dodge_Forward": false, "Interact": false}
+static var _kk_cache := {}
 
-enum St { NORMAL, STAGGER, RAGDOLL, DODGE, TAUNT, KO, FROZEN }
+enum St { NORMAL, STAGGER, RAGDOLL, DODGE, TAUNT, KO, FROZEN, GETUP, CELEBRATE }
 
 signal released(f, power: float, origin: Vector3, dir: Vector3, perfect: bool)
 signal exploded(f, pos: Vector3)
@@ -68,6 +71,10 @@ var anim: AnimationPlayer
 var ragdoll
 var posefx
 var _cur_anim := ""
+var _hit_anim := "Hit_A"
+var _air_t := 0.0
+var _land_t := 0.0
+var _getup_len := 1.4
 var _charge_snd: AudioStreamPlayer
 var _gurgle_snd: AudioStreamPlayer
 var _alarm_snd: AudioStreamPlayer
@@ -164,6 +171,18 @@ func _install_animations() -> void:
 	var lib := AnimationLibrary.new()
 	for n in _shared_anims:
 		lib.add_animation(n, _retarget(_shared_anims[n]))
+	# extra motion-captured style clips (KayKit, CC0) retargeted onto this skeleton
+	if not _kk_cache.has(def.id):
+		var rx := model.global_transform.affine_inverse() * skel.global_transform
+		var path := "Character/Skeleton3D"
+		var kk := {}
+		for clip in KK_CLIPS:
+			var a: Animation = Retarget.bake(clip, skel, rx, path, KK_CLIPS[clip])
+			if a:
+				kk[clip] = a
+		_kk_cache[def.id] = kk
+	for clip in _kk_cache[def.id]:
+		lib.add_animation(clip, _kk_cache[def.id][clip])
 	anim.add_animation_library("fx", lib)
 
 func _retarget(src: Animation) -> Animation:
@@ -196,12 +215,16 @@ func _retarget(src: Animation) -> Animation:
 			a.remove_track(t)
 	return a
 
-func _play(n: String, blend := 0.2, speed := 1.0) -> void:
+func _play(n: String, blend := 0.2, speed := 1.0, restart := false) -> void:
 	anim.speed_scale = speed
-	if _cur_anim == n:
+	if _cur_anim == n and not restart:
 		return
+	if not anim.has_animation("fx/" + n):
+		n = "Idle"
 	_cur_anim = n
 	anim.play("fx/" + n, blend)
+	if restart:
+		anim.seek(0.0, true)
 
 func _make_fx_nodes() -> void:
 	var puff := load("res://textures/fx/puff.png")
@@ -339,14 +362,21 @@ func _physics_process(delta: float) -> void:
 			_update_visuals(delta)
 			return
 		St.STAGGER:
-			if state_t > 0.45 and is_on_floor():
+			if state_t > 0.55 and is_on_floor():
 				state = St.NORMAL
+		St.GETUP:
+			velocity.x = 0
+			velocity.z = 0
+			if state_t >= _getup_len:
+				state = St.NORMAL
+				invuln = 0.4
+		St.CELEBRATE:
+			velocity.x = move_toward(velocity.x, 0, 20 * delta)
+			velocity.z = move_toward(velocity.z, 0, 20 * delta)
 		St.DODGE:
 			velocity.x = dodge_dir.x * 11.0 * (1.0 - state_t / 0.38)
 			velocity.z = dodge_dir.z * 11.0 * (1.0 - state_t / 0.38)
-			pivot.rotation.x = state_t / 0.38 * TAU
-			if state_t >= 0.38:
-				pivot.rotation.x = 0
+			if state_t >= 0.4:
 				state = St.NORMAL
 		St.TAUNT:
 			if state_t > 1.3 or mv.length() > 0.5:
@@ -391,6 +421,8 @@ func _physics_process(delta: float) -> void:
 	if can_act():
 		if input.get("jump", false) and is_on_floor():
 			velocity.y = jump_speed
+			_air_t = 0.0
+			_play("Jump_Start", 0.08, 1.4, true)
 			game.sfx("jump", -6, randf_range(0.9, 1.15))
 			if state == St.TAUNT:
 				state = St.NORMAL
@@ -449,9 +481,9 @@ func _physics_process(delta: float) -> void:
 	_last_charge_in = want_charge
 
 func _clamp_to_room() -> void:
-	var lim: Vector2 = game.arena_limits()
-	global_position.x = clampf(global_position.x, -lim.x, lim.x)
-	global_position.z = clampf(global_position.z, -lim.y, lim.y)
+	var lim: Vector4 = game.arena_limits()
+	global_position.x = clampf(global_position.x, lim.x, lim.y)
+	global_position.z = clampf(global_position.z, lim.z, lim.w)
 	if global_position.y < -2.0:
 		global_position = Vector3(0, 1, 0)
 		velocity = Vector3.ZERO
@@ -541,8 +573,9 @@ func receive_blast(dir: Vector3, strength: float, damage: float, from: Node) -> 
 		if ragdoll_active():
 			ragdoll.push(dir * strength * 0.6)
 		return false
-	if invuln > 0.0 and state == St.DODGE:
-		game.text_pop(head_pos(), "UNIK!", Color(0.6, 0.9, 1.0), 0.7)
+	if invuln > 0.0:
+		if state == St.DODGE:
+			game.text_pop(head_pos(), "UNIK!", Color(0.6, 0.9, 1.0), 0.7)
 		return false
 	take_damage(damage)
 	var s := strength / resist
@@ -557,6 +590,8 @@ func receive_blast(dir: Vector3, strength: float, damage: float, from: Node) -> 
 		state_t = 0.0
 		velocity = dir * s * 1.1 + Vector3.UP * 2.0
 		game.sfx(def.voice + "_ugh", -4, randf_range(0.95, 1.1))
+		_hit_anim = "Hit_A" if randf() < 0.5 else "Hit_B"
+		_play(_hit_anim, 0.05, 1.3, true)
 	return true
 
 func take_damage(amount: float, self_inflicted := false) -> void:
@@ -613,23 +648,22 @@ func _get_up() -> void:
 	tor_dir.y = 0
 	ragdoll.stop()
 	global_position = Vector3(p.x, 0.05, p.z)
-	var lim: Vector2 = game.arena_limits()
-	global_position.x = clampf(global_position.x, -lim.x, lim.x)
-	global_position.z = clampf(global_position.z, -lim.y, lim.y)
-	if tor_dir.length() > 0.1:
-		yaw = atan2(tor_dir.x, tor_dir.z)
+	var lim: Vector4 = game.arena_limits()
+	global_position.x = clampf(global_position.x, lim.x, lim.y)
+	global_position.z = clampf(global_position.z, lim.z, lim.w)
 	collision_layer = L_FIGHTERS
 	collision_mask = L_WORLD | L_PROPS | L_FIGHTERS
-	state = St.NORMAL
-	state_t = 0.0
-	invuln = 0.8
 	velocity = Vector3.ZERO
-	# quick "getting up" tween: from lying to standing
-	pivot.rotation.x = -1.3 if face_up >= 0.0 else 1.3
-	pivot.position.y = -0.2
-	var tw := create_tween().set_parallel(true)
-	tw.tween_property(pivot, "rotation:x", 0.0, 0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.tween_property(pivot, "position:y", 0.0, 0.35)
+	# the Lie_StandUp clip starts lying on the back with the head towards model +X
+	if tor_dir.length() > 0.1:
+		yaw = atan2(-tor_dir.z, tor_dir.x)
+	pivot.rotation = Vector3.ZERO
+	pivot.position = Vector3.ZERO
+	state = St.GETUP
+	state_t = 0.0
+	_getup_len = 2.33 / 1.7
+	_play("Lie_StandUp", 0.0, 1.7, true)
+	invuln = _getup_len + 0.4
 	game.sfx(def.voice + "_ugh", -6, 0.9)
 
 func reset_for_round(pos: Vector3, face_yaw: float) -> void:
@@ -656,6 +690,17 @@ func reset_for_round(pos: Vector3, face_yaw: float) -> void:
 	pivot.position = Vector3.ZERO
 	vis_charge = 0.0
 	vis_overload = 0.0
+	_cur_anim = ""
+	_play("Idle", 0.0)
+
+func celebrate() -> void:
+	if state == St.KO or ragdoll_active():
+		return
+	_cancel_charge()
+	state = St.CELEBRATE
+	state_t = 0.0
+	_play("Cheer", 0.25, 1.0, true)
+	game.sfx(def.voice + "_hah", -2, 1.0)
 
 func freeze(on: bool) -> void:
 	if on:
@@ -671,25 +716,51 @@ func _update_visuals(delta: float) -> void:
 	vis_charge = lerpf(vis_charge, charge if charging else 0.0, k)
 	vis_overload = lerpf(vis_overload, overload if charging else 0.0, clampf(delta * 14.0, 0, 1))
 	vis_taunt = lerpf(vis_taunt, 1.0 if state == St.TAUNT else 0.0, k)
-	vis_air = lerpf(vis_air, 1.0 if (not is_on_floor() and state == St.NORMAL and absf(velocity.y) > 1.0) else 0.0, clampf(delta * 6.0, 0, 1))
+	vis_air = 0.0
 	vis_jolt = maxf(vis_jolt - delta * 3.5, 0.0)
-	vis_stagger = lerpf(vis_stagger, 1.0 if state == St.STAGGER else 0.0, k)
+	vis_stagger = 0.0
 	if state == St.RAGDOLL or state == St.KO:
 		if _vapor.emitting:
 			_vapor.emitting = false
 		_steam.emitting = false
 		_danger_light.light_energy = 0.0
 		return
-	# locomotion animation
+	# animation selection
 	var hs := Vector2(velocity.x, velocity.z).length()
-	if state == St.TAUNT or charging:
-		_play("Idle", 0.25, 1.0 + vis_overload * 2.0)
-	elif hs > 3.2:
-		_play("Run", 0.2, clampf(hs / 5.5, 0.7, 1.4))
-	elif hs > 0.4:
-		_play("Walk", 0.25, clampf(hs / 2.0, 0.6, 1.5))
+	if is_on_floor():
+		if _air_t > 0.35 and state == St.NORMAL:
+			_land_t = 0.25
+			game.dust(global_position, 0.25)
+		_air_t = 0.0
 	else:
-		_play("Idle", 0.3)
+		_air_t += delta
+	_land_t = maxf(_land_t - delta, 0.0)
+	match state:
+		St.GETUP:
+			pass
+		St.STAGGER:
+			pass
+		St.DODGE:
+			_play("Dodge_Forward", 0.05, 1.0)
+		St.CELEBRATE:
+			_play("Cheer", 0.25)
+		St.FROZEN:
+			if _cur_anim != "Cheer" and _cur_anim != "Interact":
+				_play("Idle", 0.3)
+		_:
+			if not is_on_floor() and _air_t > 0.12:
+				if _cur_anim != "Jump_Start" or _air_t > 0.3:
+					_play("Jump_Idle", 0.15)
+			elif _land_t > 0.0 and not charging:
+				_play("Jump_Land", 0.05, 1.5)
+			elif state == St.TAUNT or charging:
+				_play("Idle", 0.25, 1.0 + vis_overload * 2.0)
+			elif hs > 3.2:
+				_play("Run", 0.2, clampf(hs / 5.5, 0.7, 1.4))
+			elif hs > 0.4:
+				_play("Walk", 0.25, clampf(hs / 2.0, 0.6, 1.5))
+			else:
+				_play("Idle", 0.3)
 	_vapor.emitting = charging and charge > 0.25
 	_steam.emitting = charging and overload > 0.25
 	_danger_light.light_energy = (0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.03)) * overload * 3.0 if charging else 0.0

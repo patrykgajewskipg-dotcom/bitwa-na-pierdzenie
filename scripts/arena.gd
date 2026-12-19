@@ -17,11 +17,44 @@ var lights: Array[Light3D] = []
 var _mats := {}
 var _model_cache := {}
 
+var kind := "restaurant"
+const ArenaToilet := preload("res://scripts/arena_toilet.gd")
+const ArenaMarket := preload("res://scripts/arena_market.gd")
+var _flicker: Array = []
+
 func _ready() -> void:
-	_build_environment()
-	_build_room()
-	_build_lighting()
-	_build_furniture()
+	match kind:
+		"toilet":
+			_build_environment(Color(0.55, 0.65, 0.7), Color(0.25, 0.3, 0.32), 0.45, 0.004)
+			ArenaToilet.build(self)
+		"market":
+			_build_environment(Color(0.8, 0.82, 0.85), Color(0.45, 0.45, 0.42), 0.55, 0.002)
+			ArenaMarket.build(self)
+		_:
+			_build_environment()
+			_build_room()
+			_build_lighting()
+			_build_furniture()
+	# solid ceiling so nobody gets launched out of the room
+	var ceil_h := {"toilet": 3.6, "market": 5.0}.get(kind, ROOM_H) as float
+	var cb := StaticBody3D.new()
+	cb.collision_layer = L_WORLD
+	var cs := CollisionShape3D.new()
+	var sh := BoxShape3D.new()
+	sh.size = Vector3(ROOM_W + 2, 1.0, ROOM_D + 2)
+	cs.shape = sh
+	cb.position = Vector3(0, ceil_h + 0.5, 0)
+	cb.add_child(cs)
+	add_child(cb)
+
+func _process(_d: float) -> void:
+	for f in _flicker:
+		var l: Light3D = f[0]
+		var base: float = f[1]
+		var on := randf() > 0.06 or fmod(Time.get_ticks_msec() * 0.001, 4.0) < 3.0
+		l.light_energy = base if on else base * 0.15
+		if f.size() > 2:
+			(f[2] as StandardMaterial3D).emission_energy_multiplier = 3.0 if on else 0.3
 
 # ---------------------------------------------------------------- materials
 func tex(path: String) -> Texture2D:
@@ -104,6 +137,104 @@ func mat(name: String) -> StandardMaterial3D:
 			m.normal_scale = 0.2
 			m.roughness = 0.18
 			m.uv1_scale = Vector3(1, 3, 1)
+		"tile_wall":
+			m.albedo_texture = tex("tile_wall_albedo.jpg")
+			m.normal_enabled = true
+			m.normal_texture = tex("tile_wall_normal.png")
+			m.roughness_texture = tex("tile_wall_orm.png")
+			m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+			m.metallic_specular = 0.8
+			m.uv1_triplanar = true
+			m.uv1_scale = Vector3(0.75, 0.75, 0.75)
+		"tile_floor":
+			m.albedo_texture = tex("tile_floor_albedo.jpg")
+			m.normal_enabled = true
+			m.normal_texture = tex("tile_floor_normal.png")
+			m.roughness_texture = tex("tile_floor_orm.png")
+			m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+			m.uv1_scale = Vector3(ROOM_W / 1.6, ROOM_D / 1.6, 1)
+		"vinyl":
+			m.albedo_texture = tex("vinyl_albedo.jpg")
+			m.normal_enabled = true
+			m.normal_texture = tex("vinyl_normal.png")
+			m.roughness = 0.25
+			m.metallic_specular = 0.6
+			m.uv1_scale = Vector3(ROOM_W / 1.2, ROOM_D / 1.2, 1)
+		"paint_white":
+			m.albedo_color = Color(0.9, 0.9, 0.88)
+			m.normal_enabled = true
+			m.normal_texture = tex("concrete_normal.png")
+			m.normal_scale = 0.25
+			m.roughness = 0.85
+			m.uv1_triplanar = true
+			m.uv1_scale = Vector3(0.3, 0.3, 0.3)
+		"laminate":
+			m.albedo_color = Color(0.42, 0.55, 0.62)
+			m.roughness = 0.4
+			m.normal_enabled = true
+			m.normal_texture = tex("concrete_normal.png")
+			m.normal_scale = 0.15
+			m.uv1_triplanar = true
+		"steel":
+			m.albedo_color = Color(0.75, 0.76, 0.78)
+			m.metallic = 1.0
+			m.roughness = 0.32
+			m.normal_enabled = true
+			m.normal_texture = tex("brushed_normal.png")
+			m.normal_scale = 0.4
+			m.uv1_triplanar = true
+		"steel_dark":
+			m.albedo_color = Color(0.3, 0.32, 0.35)
+			m.metallic = 0.9
+			m.roughness = 0.45
+		"mirror":
+			m.albedo_color = Color(0.85, 0.9, 0.92)
+			m.metallic = 1.0
+			m.roughness = 0.04
+		"yellow_plastic":
+			m.albedo_color = Color(1.0, 0.78, 0.05)
+			m.roughness = 0.35
+		"red_plastic":
+			m.albedo_color = Color(0.8, 0.08, 0.06)
+			m.roughness = 0.3
+		"blue_plastic":
+			m.albedo_color = Color(0.1, 0.3, 0.8)
+			m.roughness = 0.35
+		"paper":
+			m.albedo_color = Color(0.97, 0.97, 0.95)
+			m.roughness = 0.95
+			m.normal_enabled = true
+			m.normal_texture = tex("linen_normal.png")
+			m.normal_scale = 0.4
+		"cardboard":
+			m.albedo_color = Color(0.68, 0.5, 0.3)
+			m.roughness = 0.9
+			m.normal_enabled = true
+			m.normal_texture = tex("concrete_normal.png")
+			m.normal_scale = 0.3
+			m.uv1_triplanar = true
+		"labels":
+			m.albedo_texture = tex("labels_atlas.jpg")
+			m.roughness = 0.45
+		"melon":
+			m.albedo_texture = tex("melon_albedo.jpg")
+			m.roughness = 0.4
+		"lamp_cool":
+			m.albedo_color = Color(0.9, 0.95, 1.0)
+			m.emission_enabled = true
+			m.emission = Color(0.85, 0.93, 1.0)
+			m.emission_energy_multiplier = 3.0
+		"rubber_black":
+			m.albedo_color = Color(0.05, 0.05, 0.05)
+			m.roughness = 0.7
+		"wood_light":
+			m.albedo_texture = tex("hardwood2_diffuse.jpg")
+			m.albedo_color = Color(0.95, 0.85, 0.7)
+			m.normal_enabled = true
+			m.normal_texture = tex("hardwood2_normal.png")
+			m.roughness = 0.7
+			m.uv1_triplanar = true
+			m.uv1_scale = Vector3(0.7, 0.7, 0.7)
 		"gold":
 			m.albedo_color = Color(1.0, 0.78, 0.38)
 			m.metallic = 1.0
@@ -187,13 +318,13 @@ func mat(name: String) -> StandardMaterial3D:
 	return m
 
 # ---------------------------------------------------------------- environment
-func _build_environment() -> void:
+func _build_environment(horizon := Color(0.9, 0.6, 0.35), top := Color(0.18, 0.12, 0.08), amb := 0.35, fog := 0.008) -> void:
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
 	var sky := Sky.new()
 	var psky := ProceduralSkyMaterial.new()
-	psky.sky_top_color = Color(0.18, 0.12, 0.08)
-	psky.sky_horizon_color = Color(0.9, 0.6, 0.35)
+	psky.sky_top_color = top
+	psky.sky_horizon_color = horizon
 	psky.ground_horizon_color = Color(0.5, 0.3, 0.2)
 	psky.ground_bottom_color = Color(0.12, 0.06, 0.05)
 	psky.sky_energy_multiplier = 0.9
@@ -204,7 +335,7 @@ func _build_environment() -> void:
 	env.background_color = Color(0.02, 0.015, 0.012)
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.35
+	env.ambient_light_energy = amb
 	env.ambient_light_sky_contribution = 1.0
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
@@ -216,7 +347,9 @@ func _build_environment() -> void:
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.35, 0.25, 0.18)
-	env.fog_density = 0.008
+	env.fog_density = fog
+	if kind != "restaurant":
+		env.fog_light_color = horizon * 0.5
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.08
 	env.adjustment_saturation = 1.08
