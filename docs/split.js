@@ -12,17 +12,28 @@
     const l = g && g.getExtension("WEBGL_lose_context"); if (l) l.loseContext();
   } catch (e) { gpu = "err " + e.message; }
   // poziom grafiki: ?gfx= w adresie albo zapamiętany po awarii (0 wysoka, 1 bezpieczna, 2 minimalna)
-  let gfx = 1;
-  try { const q = new URLSearchParams(location.search).get("gfx"); gfx = q !== null ? (parseInt(q) || 0) : parseInt(sessionStorage.getItem("bnp_gfx") || "1"); } catch (e) {}
+  // Xbox startuje od razu w trybie minimalnym; po awarii poziom zostaje zapamiętany na stałe (localStorage).
+  const XB = /xbox/i.test(navigator.userAgent);
+  let gfx = XB ? 2 : 1;
+  try {
+    const q = new URLSearchParams(location.search).get("gfx");
+    const mem = localStorage.getItem("bnp_gfx2");
+    if (q !== null) gfx = parseInt(q) || 0; else if (mem !== null) gfx = Math.max(gfx, parseInt(mem) || 0);
+    gfx = Math.min(2, Math.max(0, gfx));
+    sessionStorage.setItem("bnp_gfx", String(gfx)); // czyta to gra (main.gd)
+  } catch (e) {}
+  window.__bnpGfx = gfx;
+  const screen = (txt) => {
+    const w = document.createElement("div");
+    w.style.cssText = "position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#140b05;color:#ffd84d;font:600 40px/1.35 sans-serif;text-align:center;z-index:99999;white-space:pre-line;padding:5vw";
+    w.textContent = txt; document.body.appendChild(w);
+  };
+  window.__bnpNoGL = () => screen("Przeglądarka wyłączyła grafikę 3D dla tej strony\n(po wcześniejszym przeciążeniu karty graficznej).\n\nZamknij całkowicie Microsoft Edge\n(przycisk Xbox → najedź na Edge → Menu → Zamknij)\ni otwórz grę jeszcze raz.\n\nGra uruchomi się w lżejszym trybie.");
   window.alert = function (msg) {
-    if (/context lost/i.test(String(msg)) && gfx < 2) {
-      try { sessionStorage.setItem("bnp_gfx", String(gfx + 1)); } catch (e) {}
-      const w = document.createElement("div");
-      w.style.cssText = "position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#140b05;color:#ffd84d;font:600 44px/1.3 sans-serif;text-align:center;z-index:99999";
-      w.textContent = "Grafika była za ciężka dla tej konsoli.\nUruchamiam lżejszy tryb grafiki…";
-      w.style.whiteSpace = "pre-line"; document.body.appendChild(w);
-      const u = new URL(location.href); u.searchParams.delete("gfx"); u.searchParams.set("r", Date.now());
-      setTimeout(() => location.replace(u.toString()), 1800);
+    if (/context lost/i.test(String(msg))) {
+      // Nie przeładowujemy strony: Edge po awarii GPU blokuje WebGL dla strony aż do ponownego uruchomienia przeglądarki.
+      try { localStorage.setItem("bnp_gfx2", "2"); } catch (e) {}
+      screen("Grafika okazała się za ciężka dla konsoli.\n\nZamknij całkowicie Microsoft Edge\n(przycisk Xbox → najedź na Edge → Menu → Zamknij)\ni otwórz grę jeszcze raz –\nuruchomi się w najlżejszym trybie grafiki.");
       return;
     }
     const d = document.createElement("pre");
@@ -37,11 +48,11 @@ try { if ("gamepadInputEmulation" in navigator) navigator.gamepadInputEmulation 
 try {
   const pd = Object.getOwnPropertyDescriptor(Window.prototype, "devicePixelRatio") || Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
   const real = () => (pd && pd.get ? pd.get.call(window) : 1) || 1;
-  Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => Math.min(real(), 1920 / Math.max(1, window.innerWidth)) });
+  Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => Math.min(real(), (/xbox/i.test(navigator.userAgent) ? 1280 : 1920) / Math.max(1, window.innerWidth)) });
 } catch (e) {}
 // Large engine files are split into parts (hosting limit); stitch them back on fetch.
 (function () {
-  const BUILD = "20261219c"; // change on every release so Edge never mixes old and new parts
+  const BUILD = "20261220a"; // change on every release so Edge never mixes old and new parts
   const SPLIT = {"index.wasm": 2, "index.pck": 2};
   const of = window.fetch.bind(window);
   window.fetch = async function (u, o) {
