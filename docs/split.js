@@ -23,17 +23,24 @@
     sessionStorage.setItem("bnp_gfx", String(gfx)); // czyta to gra (main.gd)
   } catch (e) {}
   window.__bnpGfx = gfx;
-  const screen = (txt) => {
+  const screen = (txt, diag) => {
     const w = document.createElement("div");
-    w.style.cssText = "position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#140b05;color:#ffd84d;font:600 40px/1.35 sans-serif;text-align:center;z-index:99999;white-space:pre-line;padding:5vw";
-    w.textContent = txt; document.body.appendChild(w);
+    w.style.cssText = "position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3vh;background:#140b05;color:#ffd84d;font:600 34px/1.35 sans-serif;text-align:center;z-index:99999;white-space:pre-line;padding:4vw";
+    w.textContent = txt;
+    if (diag) {
+      const d = document.createElement("pre");
+      d.style.cssText = "margin:0;max-width:90vw;text-align:left;font:18px/1.3 monospace;color:#fff;background:rgba(255,255,255,.08);padding:12px 16px;border-radius:8px;white-space:pre-wrap";
+      d.textContent = "Dla Claude (zrób zdjęcie):\nGPU: " + gpu + "\nEkran: " + innerWidth + "x" + innerHeight + " · tryb " + gfx + " · czas " + ((Date.now() - t0) / 1000).toFixed(1) + " s\n" + lines.slice(-9).join("\n");
+      w.appendChild(d);
+    }
+    document.body.appendChild(w);
   };
   window.__bnpNoGL = () => screen("Przeglądarka wyłączyła grafikę 3D dla tej strony\n(po wcześniejszym przeciążeniu karty graficznej).\n\nZamknij całkowicie Microsoft Edge\n(przycisk Xbox → najedź na Edge → Menu → Zamknij)\ni otwórz grę jeszcze raz.\n\nGra uruchomi się w lżejszym trybie.");
   window.alert = function (msg) {
     if (/context lost/i.test(String(msg))) {
       // Nie przeładowujemy strony: Edge po awarii GPU blokuje WebGL dla strony aż do ponownego uruchomienia przeglądarki.
       try { localStorage.setItem("bnp_gfx2", "2"); } catch (e) {}
-      screen("Grafika okazała się za ciężka dla konsoli.\n\nZamknij całkowicie Microsoft Edge\n(przycisk Xbox → najedź na Edge → Menu → Zamknij)\ni otwórz grę jeszcze raz –\nuruchomi się w najlżejszym trybie grafiki.");
+      screen("Karta graficzna konsoli przerwała grę (WebGL context lost).\nZrób zdjęcie tego ekranu i wyślij Claude – po napisach niżej\nwidać, w którym momencie to się stało.", true);
       return;
     }
     const d = document.createElement("pre");
