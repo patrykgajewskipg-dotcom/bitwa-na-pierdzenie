@@ -1,0 +1,17 @@
+Bitwa na Pierdzenie – zasoby zewnętrzne i licencje (uzupełnione podczas audytu 20.12.2026)
+
+Modele mebli i roślin – Khronos glTF Sample Assets (github.com/KhronosGroup/glTF-Sample-Assets):
+  GlamVelvetSofa           © 2021 Wayfair LLC – CC BY 4.0
+  ChairDamaskPurplegold    © 2021 Wayfair LLC – CC BY 4.0
+  AnisotropyBarnLamp       © 2023 Wayfair LLC – CC BY 4.0
+  DiffuseTransmissionPlant © 2024 Darmstadt Graphics Group GmbH (Eric Chadwick) – CC BY 4.0;
+                           oryginalny model: Rico Cilliers (2021) – CC0
+  SheenChair               – CC0 1.0
+  Licencja CC BY 4.0 wymaga podania autora i licencji (np. w napisach końcowych gry).
+
+Postacie Soldier i Michelle – modele z Adobe Mixamo, pobrane z przykładów three.js.
+  UWAGA: warunki Mixamo pozwalają używać postaci w grach, ale do publikacji komercyjnej
+  trzeba sprawdzić warunki Adobe (wymagane konto Adobe przy pobieraniu z Mixamo).
+
+Animacje dodatkowe – KayKit Adventurers (Kay Lousberg) – CC0.
+Czcionki – Luckiest Guy, Nunito – SIL Open Font License 1.1.
